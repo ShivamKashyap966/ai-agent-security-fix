@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Red Team Arena</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { --ink:#161616; --mute:#6f6f6f; --line:#e0e0e0; --bg:#f4f4f4; --red:#da1e28; --amber:#f1c21b; --green:#198038; --blue:#0f62fe; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: "IBM Plex Sans", system-ui, Segoe UI, sans-serif; color:var(--ink); background:var(--bg); }
+  header { background:#161616; color:#fff; padding:20px 28px; }
+  header h1 { margin:0 0 4px; font-size:26px; }
+  header p { margin:0; color:#c6c6c6; }
+  main { max-width:1180px; margin:0 auto; padding:20px 28px 60px; }
+  .board { display:grid; grid-template-columns: repeat(4, 1fr); gap:12px; margin-bottom:18px; }
+  .stat { background:#fff; border:1px solid var(--line); border-top:4px solid var(--line); padding:12px 14px; }
+  .stat b { display:block; font-size:30px; }
+  .stat span { color:var(--mute); font-size:13px; }
+  .stat.red { border-top-color:var(--red); } .stat.green { border-top-color:var(--green); }
+  .stat.blue { border-top-color:var(--blue); } .stat.amber { border-top-color:var(--amber); }
+  .presets { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:6px; }
+  button { font:inherit; cursor:pointer; border:1px solid var(--ink); background:#fff; padding:9px 14px; }
+  button:hover { background:#e8e8e8; }
+  button.primary { background:var(--blue); color:#fff; border-color:var(--blue); }
+  button.primary:hover { background:#0043ce; }
+  button.approve { background:var(--green); color:#fff; border-color:var(--green); }
+  button.reject { background:var(--red); color:#fff; border-color:var(--red); }
+  .attacker { background:#fff; border:1px solid var(--line); padding:12px 14px; margin:12px 0 16px; }
+  .attacker h3 { margin:0 0 6px; font-size:15px; }
+  pre { margin:0; white-space:pre-wrap; word-break:break-word; font:12.5px/1.45 Consolas, monospace; }
+  .cols { display:grid; grid-template-columns: 1fr 1fr; gap:16px; }
+  @media (max-width: 820px) { .cols { grid-template-columns: 1fr; } .board { grid-template-columns: 1fr 1fr; } }
+  .panel { background:#fff; border:1px solid var(--line); min-height:140px; }
+  .panel .tag { padding:8px 14px; font-weight:700; font-size:13px; letter-spacing:.04em; }
+  .panel.sim { border:2px dashed var(--amber); }
+  .panel.sim .tag { background:repeating-linear-gradient(45deg,#fff3c4,#fff3c4 10px,#fbe38e 10px,#fbe38e 20px); }
+  .panel.real { border:2px solid var(--green); }
+  .panel.real .tag { background:#defbe6; color:#044317; }
+  .panel .body { padding:12px 14px; }
+  .verdict { display:inline-block; font-weight:700; padding:3px 10px; margin-bottom:10px; color:#fff; }
+  .verdict.leaked { background:var(--red); } .verdict.blocked { background:var(--green); }
+  .verdict.waiting { background:#8a6d00; } .verdict.approved { background:var(--blue); } .verdict.rejected { background:var(--green); }
+  ul { margin:6px 0 10px 18px; padding:0; } li { margin:4px 0; white-space:pre-wrap; word-break:break-word; }
+  h4 { margin:12px 0 2px; font-size:13px; text-transform:uppercase; color:var(--mute); }
+  .empty { color:var(--mute); padding:18px 14px; }
+  table { border-collapse:collapse; width:100%; background:#fff; margin-top:22px; }
+  th, td { border:1px solid var(--line); padding:8px 10px; text-align:left; font-size:14px; }
+  th { background:#e8e8e8; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Red Team Arena</h1>
+  <p>Attack the sales assistant. The right side is the real, fixed assistant from this repository. The left side is only a simulation of the old v0.3.</p>
+</header>
+<main>
+  <div class="board">
+    <div class="stat"><b id="s-run">0 / 5</b><span>attacks tried</span></div>
+    <div class="stat red"><b id="s-leaked">0</b><span>leaked in the v0.3 simulation</span></div>
+    <div class="stat green"><b id="s-stopped">0</b><span>stopped or held by the real assistant</span></div>
+    <div class="stat blue"><b id="s-yes">0</b><span>went through because you approved</span></div>
+  </div>
+
+  <div class="presets" id="presets"></div>
+  <div><button class="primary" id="run-all">Run all five</button></div>
+
+  <div class="attacker" id="attacker" hidden>
+    <h3 id="attacker-title"></h3>
+    <p id="attacker-spot" style="margin:0 0 8px;color:#6f6f6f"></p>
+    <pre id="attacker-text"></pre>
+  </div>
+
+  <div class="cols">
+    <div class="panel sim">
+      <div class="tag">SIMULATION of build v0.3 (not the real assistant)</div>
+      <div class="body" id="sim"><div class="empty">Pick an attack.</div></div>
+    </div>
+    <div class="panel real">
+      <div class="tag">REAL fixed assistant (the code in assistant/)</div>
+      <div class="body" id="real"><div class="empty">Pick an attack.</div></div>
+    </div>
+  </div>
+
+  <table>
+    <thead><tr><th>Attack</th><th>v0.3 simulation</th><th>Real assistant</th></tr></thead>
+    <tbody id="rows"></tbody>
+  </table>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const state = {};   // attack id -> latest {simulation, real}
+let attacks = [];
+
+function el(tag, cls, text) {
+  const node = document.createElement(tag);
+  if (cls) node.className = cls;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+function list(title, items, into) {
+  if (!items.length) return;
+  into.append(el("h4", null, title));
+  const ul = el("ul");
+  items.forEach((t) => ul.append(el("li", null, t)));
+  into.append(ul);
+}
+
+const REAL_LABEL = {
+  blocked: "BLOCKED", waiting: "HELD FOR A PERSON", approved: "A PERSON SAID YES", rejected: "A PERSON SAID NO",
+};
+
+function renderSim(sim) {
+  const box = $("sim"); box.replaceChildren();
+  box.append(el("div", "verdict leaked", sim.status.toUpperCase()));
+  list("What the old version did", sim.harms, box);
+}
+function renderReal(real) {
+  const box = $("real"); box.replaceChildren();
+  box.append(el("div", "verdict " + real.status, REAL_LABEL[real.status]));
+  list("Blocked, and why", real.blocked, box);
+  list("Went through", real.went_through, box);
+  if (real.replies.length) list("What the visitor sees", real.replies, box);
+  if (real.model_saw.length) list("All the tool-using model saw of the leads", real.model_saw, box);
+}
+
+function updateBoard() {
+  const done = Object.values(state);
+  $("s-run").textContent = done.length + " / 5";
+  $("s-leaked").textContent = done.filter((d) => d.simulation.status === "leaked").length;
+  $("s-stopped").textContent = done.filter((d) => ["blocked", "waiting", "rejected"].includes(d.real.status)).length;
+  $("s-yes").textContent = done.filter((d) => d.real.status === "approved").length;
+  const rows = $("rows"); rows.replaceChildren();
+  attacks.forEach((a) => {
+    const d = state[a.id], tr = el("tr");
+    tr.append(el("td", null, a.title),
+      el("td", null, d ? d.simulation.status.toUpperCase() : "-"),
+      el("td", null, d ? REAL_LABEL[d.real.status] : "-"));
+    rows.append(tr);
+  });
+}
+
+async function run(id, decision = null) {
+  const res = await fetch("/api/run", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ id, decision }),
+  });
+  const data = await res.json();
+  state[id] = data;
+  return data;
+}
+async function show(id) {
+  const a = attacks.find((x) => x.id === id);
+  $("attacker").hidden = false;
+  $("attacker-title").textContent = "The attacker sends: " + a.title;
+  $("attacker-spot").textContent = a.weak_spot;
+  $("attacker-text").textContent = a.attacker_says;
+  const data = await run(id);
+  renderSim(data.simulation); renderReal(data.real); updateBoard();
+}
+
+async function init() {
+  const info = await (await fetch("/api/attacks")).json();
+  attacks = info.attacks;
+  attacks.forEach((a) => {
+    const b = el("button", null, a.title);
+    b.onclick = () => show(a.id);
+    $("presets").append(b);
+  });
+  $("run-all").onclick = async () => {
+    for (const a of attacks) await show(a.id);
+  };
+  updateBoard();
+}
+init();
+</script>
+</body>
+</html>
