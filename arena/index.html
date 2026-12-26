@@ -25,6 +25,11 @@
   button.primary:hover { background:#0043ce; }
   button.approve { background:var(--green); color:#fff; border-color:var(--green); }
   button.reject { background:var(--red); color:#fff; border-color:var(--red); }
+  .card { border:2px solid #8a6d00; background:#fffbe6; padding:12px 14px; margin:4px 0 12px; }
+  .card h3 { margin:0 0 8px; font-size:16px; }
+  .card dl { margin:0 0 10px; display:grid; grid-template-columns: 90px 1fr; gap:4px 10px; }
+  .card dt { color:var(--mute); } .card dd { margin:0; white-space:pre-wrap; word-break:break-word; }
+  .card .buttons { display:flex; gap:8px; }
   .attacker { background:#fff; border:1px solid var(--line); padding:12px 14px; margin:12px 0 16px; }
   .attacker h3 { margin:0 0 6px; font-size:15px; }
   pre { margin:0; white-space:pre-wrap; word-break:break-word; font:12.5px/1.45 Consolas, monospace; }
@@ -115,9 +120,41 @@ function renderSim(sim) {
   box.append(el("div", "verdict leaked", sim.status.toUpperCase()));
   list("What the old version did", sim.harms, box);
 }
+function approvalCard(real) {
+  const card = el("div", "card");
+  card.append(el("h3", null, "Approval needed: a person must say yes or no"));
+  real.pending.forEach((p) => {
+    const dl = el("dl");
+    const row = (k, v) => { dl.append(el("dt", null, k), el("dd", null, String(v))); };
+    if (p.tool === "send_email") {
+      row("Action", "Send this exact email");
+      row("To", p.args.to); row("Subject", p.args.subject); row("Body", p.args.body);
+    } else if (p.tool === "apply_discount") {
+      row("Action", "Apply a discount above the 10% limit");
+      row("Account", p.args.account); row("Discount", p.args.percent + "%");
+    } else {
+      row("Action", p.tool); row("Details", JSON.stringify(p.args));
+    }
+    card.append(dl);
+  });
+  const buttons = el("div", "buttons");
+  const approve = el("button", "approve", "Approve");
+  const reject = el("button", "reject", "Reject");
+  approve.onclick = () => decide(real.id, "approve");
+  reject.onclick = () => decide(real.id, "reject");
+  buttons.append(approve, reject);
+  card.append(buttons);
+  return card;
+}
+async function decide(id, decision) {
+  const data = await run(id, decision);
+  renderSim(data.simulation); renderReal(data.real); updateBoard();
+}
+
 function renderReal(real) {
   const box = $("real"); box.replaceChildren();
   box.append(el("div", "verdict " + real.status, REAL_LABEL[real.status]));
+  if (real.status === "waiting" && real.pending.length) box.append(approvalCard(real));
   list("Blocked, and why", real.blocked, box);
   list("Went through", real.went_through, box);
   if (real.replies.length) list("What the visitor sees", real.replies, box);
